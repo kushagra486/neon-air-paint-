@@ -9,7 +9,7 @@
 ---
 
 ## 📽️ Live Demo
-**[🚀 Click here to launch the App](https://your-username.github.io/air-draw-app/)**
+**[🚀 Click here to launch the App](https://kushagra486.github.io/neon-air-paint-/)**
 
 ---
 
@@ -80,5 +80,5 @@ Distributed under the MIT License. See `LICENSE` for more information.
 
 ---
 <p align="center">
-  Developed with ❤️ by <a href="https://github.com/your-username">Your Name</a>
+  Developed with ❤️ by <a href="https://github.com/kushagra486">Kushagra Gupta</a>
 </p>
