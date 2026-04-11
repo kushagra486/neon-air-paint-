@@ -1,0 +1,222 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Neon Air Draw - Persistent Gallery Edition</title>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+    <style>
+        body { margin: 0; background: #050505; color: white; font-family: 'Segoe UI', sans-serif; overflow: hidden; display: flex; flex-direction: column; height: 100vh; }
+        
+        /* Main Workspace */
+        #workspace { position: relative; flex-grow: 1; overflow: hidden; }
+        canvas { position: absolute; top: 0; left: 0; z-index: 1; }
+        #input_video { position: absolute; bottom: 10px; right: 10px; width: 150px; transform: scaleX(-1); border-radius: 10px; opacity: 0.4; z-index: 5; border: 1px solid #444; }
+
+        /* Control Center (Bottom) */
+        #footer-ui { 
+            background: #111; border-top: 2px solid #333; padding: 15px; 
+            display: flex; flex-direction: column; gap: 15px; z-index: 100;
+        }
+
+        .control-row { display: flex; align-items: center; justify-content: center; gap: 20px; }
+        
+        /* Persistent Gallery */
+        #gallery { 
+            display: flex; gap: 10px; overflow-x: auto; padding: 5px; 
+            min-height: 80px; background: rgba(0,0,0,0.3); border-radius: 8px;
+        }
+        .gallery-item { height: 70px; border: 1px solid #555; border-radius: 4px; cursor: pointer; transition: 0.2s; }
+        .gallery-item:hover { border-color: #0ff; transform: scale(1.05); }
+
+        /* Buttons & Swatches */
+        .swatch { width: 30px; height: 30px; border-radius: 50%; border: 2px solid #fff; cursor: pointer; }
+        .swatch.active { transform: scale(1.2); box-shadow: 0 0 15px currentColor; border-width: 3px; }
+        .btn-tool { background: #222; border: 1px solid #555; color: white; padding: 8px 15px; border-radius: 5px; font-size: 12px; font-weight: bold; position: relative; }
+        .hover-load { position: absolute; bottom: 0; left: 0; height: 3px; background: #0ff; width: 0%; }
+
+        /* Labels */
+        .key-hint { font-size: 10px; color: #888; text-transform: uppercase; margin-top: 4px; display: block; }
+        .mode-display { background: #0ff; color: #000; padding: 5px 15px; border-radius: 4px; font-weight: bold; min-width: 120px; text-align: center; }
+    </style>
+</head>
+<body>
+
+    <div id="workspace">
+        <canvas id="output_canvas"></canvas>
+        <video id="input_video" playsinline></video>
+    </div>
+
+    <div id="footer-ui">
+        <div id="gallery">
+            <div style="color: #444; display: flex; align-items: center; padding-left: 10px;">Saved Art Appears Here...</div>
+        </div>
+
+        <div class="control-row">
+            <div id="current-mode" class="mode-display">AWAITING HAND</div>
+
+            <div style="display: flex; gap: 10px;">
+                <div class="swatch active" style="background: #00ffff; color: #00ffff;" data-color="#00ffff"></div>
+                <div class="swatch" style="background: #ff00ff; color: #ff00ff;" data-color="#ff00ff"></div>
+                <div class="swatch" style="background: #ffff00; color: #ffff00;" data-color="#ffff00"></div>
+                <div class="swatch" style="background: #ff4444; color: #ff4444;" data-color="#ff4444"></div>
+                <div class="swatch" style="background: #ffffff; color: #ffffff;" data-color="#ffffff"></div>
+            </div>
+
+            <div class="btn-tool" id="saveBtn">SAVE IMAGE <div class="hover-load"></div></div>
+            <div class="btn-tool" id="clearBtn">CLEAR ALL <div class="hover-load"></div></div>
+
+            <div style="font-size: 11px; color: #aaa;">
+                <b>☝️ DRAW</b> | <b>✌️ RAINBOW</b> | <b>✋ ERASE</b> | <b>✊ HOVER</b>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        const videoElement = document.getElementById('input_video');
+        const canvasElement = document.getElementById('output_canvas');
+        const ctx = canvasElement.getContext('2d');
+        const gallery = document.getElementById('gallery');
+        const modeDisplay = document.getElementById('current-mode');
+        const swatches = document.querySelectorAll('.swatch');
+        
+        let currentColor = '#00ffff';
+        let isDrawing = false;
+        let lastX = 0, lastY = 0, hue = 0;
+        let hoverStart = null, currentHoverTarget = null;
+
+        function resize() {
+            const workspace = document.getElementById('workspace');
+            canvasElement.width = workspace.clientWidth;
+            canvasElement.height = workspace.clientHeight;
+            ctx.fillStyle = '#050505';
+            ctx.fillRect(0, 0, canvasElement.width, canvasElement.height);
+        }
+        window.addEventListener('resize', resize);
+        resize();
+
+        function saveSnapshot() {
+            const dataUrl = canvasElement.toDataURL();
+            const img = document.createElement('img');
+            img.src = dataUrl;
+            img.className = 'gallery-item';
+            img.title = "Click to Download";
+            img.onclick = () => {
+                const link = document.createElement('a');
+                link.download = `my-air-art-${Date.now()}.png`;
+                link.href = dataUrl;
+                link.click();
+            };
+            
+            // Remove placeholder if it's the first image
+            if (gallery.innerText.includes("Appears Here")) gallery.innerHTML = '';
+            gallery.prepend(img);
+        }
+
+        function onResults(results) {
+            ctx.fillStyle = 'rgba(5, 5, 5, 0.1)';
+            ctx.fillRect(0, 0, canvasElement.width, canvasElement.height);
+
+            if (!results.multiHandLandmarks || results.multiHandLandmarks.length === 0) {
+                modeDisplay.innerText = "NO HAND";
+                return;
+            }
+
+            const landmarks = results.multiHandLandmarks[0];
+            const indexTip = landmarks[8];
+            const middleTip = landmarks[12];
+            const ringTip = landmarks[16];
+            
+            const x = (1 - indexTip.x) * canvasElement.width;
+            const y = indexTip.y * canvasElement.height;
+            const zSize = Math.max(3, Math.min(60, Math.abs(indexTip.z) * 400));
+
+            // Logic for "Air Clicking" (Hovering)
+            let isHovering = false;
+            document.querySelectorAll('.swatch, .btn-tool').forEach(el => {
+                const rect = el.getBoundingClientRect();
+                if (x > rect.left && x < rect.right && y > rect.top && y < rect.bottom) {
+                    isHovering = true;
+                    if (currentHoverTarget !== el) {
+                        currentHoverTarget = el;
+                        hoverStart = Date.now();
+                    }
+                    const progress = Math.min(100, ((Date.now() - hoverStart) / 1000) * 100);
+                    const bar = el.querySelector('.hover-load');
+                    if (bar) bar.style.width = progress + '%';
+
+                    if (progress >= 100) {
+                        if (el.classList.contains('swatch')) {
+                            currentColor = el.dataset.color;
+                            swatches.forEach(s => s.classList.remove('active'));
+                            el.classList.add('active');
+                        } else if (el.id === 'clearBtn') {
+                            resize();
+                        } else if (el.id === 'saveBtn') {
+                            saveSnapshot();
+                            hoverStart = Date.now() + 5000; // Delay next save
+                        }
+                    }
+                } else if (currentHoverTarget === el) {
+                    const bar = el.querySelector('.hover-load');
+                    if (bar) bar.style.width = '0%';
+                }
+            });
+            if (!isHovering) { currentHoverTarget = null; hoverStart = null; }
+
+            // Gesture Modes
+            const isIndexUp = indexTip.y < landmarks[6].y;
+            const isMiddleUp = middleTip.y < landmarks[10].y;
+            const isRingUp = ringTip.y < landmarks[14].y;
+
+            if (isIndexUp && isMiddleUp && !isRingUp) {
+                modeDisplay.innerText = "RAINBOW";
+                hue = (hue + 5) % 360;
+                draw(x, y, `hsl(${hue}, 100%, 60%)`, zSize);
+            } else if (isIndexUp && !isMiddleUp) {
+                modeDisplay.innerText = "DRAWING";
+                draw(x, y, currentColor, zSize);
+            } else if (isIndexUp && isMiddleUp && isRingUp) {
+                modeDisplay.innerText = "ERASER";
+                ctx.globalCompositeOperation = 'destination-out';
+                ctx.beginPath(); ctx.arc(x, y, 40, 0, Math.PI * 2); ctx.fill();
+                isDrawing = false;
+            } else {
+                modeDisplay.innerText = "HOVERING";
+                isDrawing = false;
+                // Preview Cursor
+                ctx.globalCompositeOperation = 'source-over';
+                ctx.strokeStyle = '#fff'; ctx.lineWidth = 1;
+                ctx.beginPath(); ctx.arc(x, y, zSize/2, 0, Math.PI * 2); ctx.stroke();
+            }
+
+            lastX = x; lastY = y;
+        }
+
+        function draw(x, y, color, size) {
+            ctx.globalCompositeOperation = 'source-over';
+            ctx.strokeStyle = color;
+            ctx.lineWidth = size;
+            ctx.lineCap = 'round';
+            ctx.shadowBlur = size * 0.7;
+            ctx.shadowColor = color;
+            if (isDrawing) {
+                ctx.beginPath(); ctx.moveTo(lastX, lastY); ctx.lineTo(x, y); ctx.stroke();
+            }
+            isDrawing = true;
+            ctx.shadowBlur = 0;
+        }
+
+        const hands = new Hands({ locateFile: (f) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${f}` });
+        hands.setOptions({ maxNumHands: 1, modelComplexity: 1, minDetectionConfidence: 0.8, minTrackingConfidence: 0.8 });
+        hands.onResults(onResults);
+
+        const camera = new Camera(videoElement, {
+            onFrame: async () => { await hands.send({image: videoElement}); },
+            width: 1280, height: 720
+        });
+        camera.start();
+    </script>
+</body>
+</html>
